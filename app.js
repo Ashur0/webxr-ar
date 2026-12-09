@@ -72,7 +72,9 @@ function makeOrb(){
   m.position.copy(camPos).addScaledVector(dir, r);
   m.userData.hue = hue;
   scene.add(m);
-  orbs.push({ mesh:m, speed: 0.25 + wave*0.06 + Math.random()*0.1 });
+  // gentler start, smooth ramp, capped so late waves stay fair
+  const speed = Math.min(0.9, 0.20 + (wave-1)*0.05 + Math.random()*0.08);
+  orbs.push({ mesh:m, speed });
 }
 
 function popOrb(o, scored){
@@ -101,8 +103,8 @@ function fireImpl(){
   raycaster.set(origin, dir);
   const hit = raycaster.intersectObjects(orbs.map(o=>o.mesh), false)[0];
   if (hit){ const o = orbs.find(x=>x.mesh===hit.object); if (o) return popOrb(o, true); }
-  // aim assist: nearest orb within a small cone still counts
-  let best=null, bestAng=0.14;
+  // aim assist: nearest orb within a cone still counts (~11°, forgiving)
+  let best=null, bestAng=0.20;
   for (const o of orbs){
     const ang = o.mesh.position.clone().sub(origin).normalize().angleTo(dir);
     if (ang < bestAng){ bestAng=ang; best=o; }
@@ -115,8 +117,8 @@ function tick(now){
   const dt = Math.min(0.05, (now-lastT)/1000); lastT = now;
   if (running){
     waveClock += dt;
-    if (waveClock > 15){ wave++; waveClock = 0; H.wave && H.wave(wave); }
-    const target = 4 + wave;                         // more orbs each wave
+    if (waveClock > 20){ wave++; waveClock = 0; H.wave && H.wave(wave); }
+    const target = Math.min(3 + wave, 10);           // ramps, capped at 10
     while (orbs.length < target) makeOrb();
 
     const t = now*0.001;

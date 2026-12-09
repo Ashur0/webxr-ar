@@ -151,7 +151,7 @@
     if (app) return app;
     say('Loading 3D engine…');
     try {
-      app = await import('./app.js?v=9');   // ?v busts any stale cache
+      app = await import('./app.js?v=10');   // ?v busts any stale cache
       say('');
       return app;
     } catch (e){
