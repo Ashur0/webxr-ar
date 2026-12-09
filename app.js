@@ -5,6 +5,7 @@ import * as THREE from 'three';
 
 let renderer, scene, camera;
 let orbs = [];                 // {mesh, vel, born}
+let bursts = [];               // active particle effects, driven by the main loop
 let raycaster = new THREE.Raycaster();
 let magicWindow = false;
 let running = false;
@@ -63,27 +64,24 @@ function popOrb(o){
   orbs = orbs.filter(x=>x!==o);
   score += 10; H.score && H.score(score);
   if (navigator.vibrate) navigator.vibrate(30);
-  // quick particle burst
+  // quick particle burst — updated by the main loop (global rAF is paused in XR)
   const hue = o.mesh.userData.hue;
   const g = new THREE.Group(); g.position.copy(o.mesh.position); scene.add(g);
   const bits = [];
   for (let i=0;i<10;i++){
     const b = new THREE.Mesh(new THREE.SphereGeometry(0.02,6,6),
-      new THREE.MeshBasicMaterial({ color:hue }));
+      new THREE.MeshBasicMaterial({ color:hue, transparent:true }));
     const v = new THREE.Vector3((Math.random()-.5),(Math.random()-.5),(Math.random()-.5)).multiplyScalar(1.4);
     g.add(b); bits.push({b,v});
   }
-  const t0 = performance.now();
-  (function burst(){
-    const k = (performance.now()-t0)/350;
-    if (k>=1){ scene.remove(g); return; }
-    for (const {b,v} of bits){ b.position.addScaledVector(v, 0.016); b.material.opacity=1-k; b.material.transparent=true; }
-    requestAnimationFrame(burst);
-  })();
+  bursts.push({ g, bits, age:0 });
 }
 
 // fire a ray straight out of the camera center; pop the nearest orb hit
 function fire(){
+  try { fireImpl(); } catch(e){ H.debug && H.debug('FIRE ERR '+(e.message||e)); }
+}
+function fireImpl(){
   if (!running) return;
   const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
   const origin = new THREE.Vector3(); cam.getWorldPosition(origin);
@@ -115,7 +113,7 @@ function tick(now){
     H.time && H.time(Math.ceil(timeLeft));
     spawnAcc += dt;
     const target = 6;
-    if (orbs.length < target && spawnAcc > 0.4){ makeOrb(); spawnAcc = 0; }
+    while (orbs.length < target){ makeOrb(); }   // always keep the arena full
     const t = now*0.001;
     const camPos = new THREE.Vector3(); activeCam().getWorldPosition(camPos);
     for (const o of orbs){
@@ -127,7 +125,13 @@ function tick(now){
       if (d > 4.5 || d < 0.8) o.vel.multiplyScalar(-1);
     }
   }
-  if (H.debug) H.debug('orbs:'+orbs.length+' run:'+running+' t:'+Math.ceil(timeLeft));
+  // advance particle bursts
+  for (const bu of bursts){
+    bu.age += dt; const k = bu.age/0.35;
+    for (const {b,v} of bu.bits){ b.position.addScaledVector(v, dt); b.material.opacity = Math.max(0,1-k); }
+  }
+  bursts = bursts.filter(bu => { if (bu.age>=0.35){ scene.remove(bu.g); return false; } return true; });
+  if (H.debug) H.debug('orbs:'+orbs.length+' run:'+running+' t:'+Math.ceil(timeLeft)+' sc:'+score);
 }
 
 function startRound(){
@@ -166,7 +170,10 @@ export async function startAR(hooks){
   session.addEventListener('end', ()=>{ running=false; H.onEnd && H.onEnd(); });
 
   startRound();
-  renderer.setAnimationLoop((t)=>{ tick(t); renderer.render(scene, camera); });
+  renderer.setAnimationLoop((t)=>{
+    try { tick(t); } catch(e){ H.debug && H.debug('ERR '+(e.message||e)); }
+    renderer.render(scene, camera);
+  });
   return true;
 }
 
@@ -195,7 +202,8 @@ export function startMagicWindow(hooks){
   startRound();
   renderer.setAnimationLoop((t)=>{
     camera.rotation.set(pitch,yaw,0,'YXZ');
-    tick(t); renderer.render(scene,camera);
+    try { tick(t); } catch(e){ H.debug && H.debug('ERR '+(e.message||e)); }
+    renderer.render(scene,camera);
   });
 }
 
