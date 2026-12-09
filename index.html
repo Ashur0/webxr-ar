@@ -48,17 +48,21 @@
 <!-- in-game HUD (shown during a round) -->
 <div id="hud" style="position:fixed;inset:0;z-index:6;display:none;pointer-events:none;">
   <div id="score" style="position:absolute;top:16px;left:18px;font-size:20px;font-weight:800;color:#fff;text-shadow:0 0 10px #14f0ff;">0</div>
-  <div id="timer" style="position:absolute;top:16px;right:18px;font-size:20px;font-weight:800;color:#14f0ff;text-shadow:0 0 10px #14f0ff;">60</div>
+  <div id="wave" style="position:absolute;top:16px;left:50%;transform:translateX(-50%);font-size:14px;font-weight:700;letter-spacing:.15em;color:#14f0ff;text-shadow:0 0 10px #14f0ff;">WAVE 1</div>
+  <div id="lives" style="position:absolute;top:14px;right:18px;font-size:22px;color:#ff2bd6;text-shadow:0 0 10px #ff2bd6;">♥♥♥</div>
   <div id="cross" style="position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border:2px solid #14f0ff;border-radius:50%;box-shadow:0 0 12px #14f0ff,inset 0 0 8px #14f0ff;"></div>
   <div id="cross2" style="position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;background:#ff2bd6;border-radius:50%;box-shadow:0 0 8px #ff2bd6;"></div>
   <div id="tiphud" style="position:absolute;left:0;right:0;bottom:22px;text-align:center;font-size:13px;color:#cfefff;opacity:.8;text-shadow:0 0 8px #000;">tap anywhere to fire</div>
   <div id="dbg" style="position:absolute;left:18px;bottom:6px;font-size:10px;color:#8fe;opacity:.7;"></div>
 </div>
+<!-- red damage flash -->
+<div id="flash" style="position:fixed;inset:0;z-index:8;background:#ff2bd6;opacity:0;pointer-events:none;transition:opacity .35s;"></div>
 
 <!-- game over card -->
 <div id="over" style="position:fixed;inset:0;z-index:7;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:rgba(5,6,10,.82);text-align:center;">
-  <div class="pill">ROUND OVER</div>
+  <div class="pill">GAME OVER</div>
   <h1 style="margin:0">SCORE <span id="finalscore">0</span></h1>
+  <p class="sub" style="opacity:.85">Best <span id="bestscore">0</span></p>
   <button id="again">PLAY AGAIN</button>
 </div>
 
@@ -82,13 +86,16 @@
 
   function say(msg){ errEl.textContent = msg; }
   function busy(b){ enter.disabled = look.disabled = b;
-    enter.textContent = b ? 'LOADING…' : 'ENTER AR'; }
+    enter.textContent = b ? 'LOADING…' : 'PLAY IN AR'; }
 
   var hud   = document.getElementById('hud');
   var over  = document.getElementById('over');
   var scoreEl = document.getElementById('score');
-  var timerEl = document.getElementById('timer');
+  var waveEl  = document.getElementById('wave');
+  var livesEl = document.getElementById('lives');
   var finalEl = document.getElementById('finalscore');
+  var bestEl  = document.getElementById('bestscore');
+  var flashEl = document.getElementById('flash');
   var tiphud  = document.getElementById('tiphud');
 
   var hooks = {
@@ -100,10 +107,14 @@
     onEnd:   function(){ ui.style.display='flex'; hud.style.display='none';
                          over.style.display='none'; busy(false); },
     score:   function(s){ scoreEl.textContent = s; },
-    time:    function(t){ timerEl.textContent = t; },
-    gameover:function(final){
-      if (final === null){ over.style.display='none'; return; }
-      finalEl.textContent = final; over.style.display='flex';
+    wave:    function(w){ waveEl.textContent = 'WAVE '+w; },
+    life:    function(n){ livesEl.textContent = n>0 ? '♥'.repeat(n) : ''; },
+    flash:   function(){ flashEl.style.opacity='0.5';
+                         setTimeout(function(){ flashEl.style.opacity='0'; },60); },
+    gameover:function(res){
+      if (res === null){ over.style.display='none'; return; }
+      finalEl.textContent = res.score; if(bestEl) bestEl.textContent = res.best;
+      over.style.display='flex';
     },
     debug:   function(s){ var d=document.getElementById('dbg'); if(d) d.textContent=s; }
   };
@@ -140,7 +151,7 @@
     if (app) return app;
     say('Loading 3D engine…');
     try {
-      app = await import('./app.js?v=8');   // ?v busts any stale cache
+      app = await import('./app.js?v=9');   // ?v busts any stale cache
       say('');
       return app;
     } catch (e){
