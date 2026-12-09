@@ -1,155 +1,191 @@
-// app.js — three.js scene + WebXR logic. Loaded lazily by index.html so that a
-// blocked CDN (e.g. Brave Shields) surfaces as a visible error, not a dead button.
+// app.js — NEON STRIKE: a small AR/3D shooter. Neon orbs float around you;
+// aim with the phone (AR) or drag-look (magic window), tap to fire a ray from
+// center screen, pop orbs for points. 60-second round. Shared by both modes.
 import * as THREE from 'three';
 
 let renderer, scene, camera;
-let reticle, controller, hitTestSource = null, localSpace = null;
-let placed = [];
+let orbs = [];                 // {mesh, vel, born}
+let raycaster = new THREE.Raycaster();
 let magicWindow = false;
+let running = false;
+let score = 0, timeLeft = 60, lastT = 0, spawnAcc = 0;
+let H = {};                    // HUD hooks from index.html
+
+const CYAN = 0x14f0ff, MAG = 0xff2bd6;
 
 function buildScene(){
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.01, 50);
-
-  scene.add(new THREE.HemisphereLight(0x88ccff, 0x120024, 1.1));
-  const key = new THREE.DirectionalLight(0xffffff, 0.8); key.position.set(1,3,2);
+  camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.01, 60);
+  scene.add(new THREE.HemisphereLight(0x88ccff, 0x120024, 1.2));
+  const key = new THREE.DirectionalLight(0xffffff, 0.7); key.position.set(1,3,2);
   scene.add(key);
-
-  const ring = new THREE.RingGeometry(0.07, 0.09, 40).rotateX(-Math.PI/2);
-  reticle = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color:0x14f0ff }));
-  reticle.matrixAutoUpdate = false; reticle.visible = false;
-  scene.add(reticle);
 
   renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
   renderer.setPixelRatio(devicePixelRatio);
   renderer.setSize(innerWidth, innerHeight);
   renderer.xr.enabled = true;
   document.body.appendChild(renderer.domElement);
-
   addEventListener('resize', ()=>{
     camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
     renderer.setSize(innerWidth, innerHeight);
   });
 }
 
-function makePylon(){
-  const g = new THREE.Group();
-  const h = 0.4 + Math.random()*0.5;
-  const hue = Math.random() < .5 ? 0x14f0ff : 0xff2bd6;
-  const core = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.02,0.04,h,6),
+function makeOrb(){
+  const hue = Math.random() < .5 ? CYAN : MAG;
+  const m = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.14, 1),
     new THREE.MeshStandardMaterial({ color:hue, emissive:hue,
-      emissiveIntensity:1.6, metalness:.3, roughness:.2 }));
-  core.position.y = h/2;
-  const cap = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.06,0),
-    new THREE.MeshStandardMaterial({ color:0xffffff, emissive:hue,
-      emissiveIntensity:2.2 }));
-  cap.position.y = h + 0.05;
-  const halo = new THREE.PointLight(hue, 1.4, 1.2); halo.position.y = h;
-  g.add(core, cap, halo);
-  g.userData.spin = (Math.random()*2-1)*1.5;
-  return g;
+      emissiveIntensity:1.8, metalness:.2, roughness:.3 }));
+  const glow = new THREE.PointLight(hue, 1.2, 2.0); m.add(glow);
+  // place at a random point 1.2–3m away, within a forward-ish hemisphere
+  const a = (Math.random()*2-1) * Math.PI;          // yaw around the player
+  const el = (Math.random()*0.8 - 0.25);            // elevation
+  const r  = 1.2 + Math.random()*1.8;
+  m.position.set(Math.sin(a)*Math.cos(el)*r, 1.3 + el*r, -Math.cos(a)*Math.cos(el)*r);
+  m.userData.hue = hue;
+  scene.add(m);
+  const vel = new THREE.Vector3((Math.random()-.5), (Math.random()-.5)*.4, (Math.random()-.5)).multiplyScalar(0.15);
+  orbs.push({ mesh:m, vel, born: performance.now() });
 }
 
-function onSelect(){
-  if (magicWindow){
-    const p = makePylon();
-    const dir = new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);
-    p.position.copy(camera.position).add(dir.multiplyScalar(1.2));
-    p.position.y = Math.min(p.position.y, 0); scene.add(p); placed.push(p);
-    return;
+function popOrb(o){
+  scene.remove(o.mesh);
+  orbs = orbs.filter(x=>x!==o);
+  score += 10; H.score && H.score(score);
+  if (navigator.vibrate) navigator.vibrate(30);
+  // quick particle burst
+  const hue = o.mesh.userData.hue;
+  const g = new THREE.Group(); g.position.copy(o.mesh.position); scene.add(g);
+  const bits = [];
+  for (let i=0;i<10;i++){
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.02,6,6),
+      new THREE.MeshBasicMaterial({ color:hue }));
+    const v = new THREE.Vector3((Math.random()-.5),(Math.random()-.5),(Math.random()-.5)).multiplyScalar(1.4);
+    g.add(b); bits.push({b,v});
   }
-  if (!reticle.visible) return;
-  const tapPos = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
-  const near = placed.find(p => p.position.distanceTo(tapPos) < 0.15);
-  if (near){ scene.remove(near); placed = placed.filter(p=>p!==near); return; }
-  const p = makePylon();
-  p.position.copy(tapPos);
-  p.quaternion.setFromRotationMatrix(reticle.matrix);
-  scene.add(p); placed.push(p);
+  const t0 = performance.now();
+  (function burst(){
+    const k = (performance.now()-t0)/350;
+    if (k>=1){ scene.remove(g); return; }
+    for (const {b,v} of bits){ b.position.addScaledVector(v, 0.016); b.material.opacity=1-k; b.material.transparent=true; }
+    requestAnimationFrame(burst);
+  })();
 }
 
-function animate(){
-  const dt = 0.016;
-  for (const p of placed){ p.rotation.y += p.userData.spin*dt; }
+// fire a ray straight out of the camera center; pop the nearest orb hit
+function fire(){
+  if (!running) return;
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  const origin = new THREE.Vector3(); cam.getWorldPosition(origin);
+  const dir = new THREE.Vector3(0,0,-1).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
+  raycaster.set(origin, dir);
+  raycaster.params.Points = { threshold:0.2 };
+  const meshes = orbs.map(o=>o.mesh);
+  const hit = raycaster.intersectObjects(meshes, false)[0];
+  if (hit){
+    const o = orbs.find(x=>x.mesh===hit.object); if (o) popOrb(o);
+  } else {
+    // aim assist: nearest orb within a small angular cone still counts
+    let best=null, bestAng=0.13;
+    for (const o of orbs){
+      const to = o.mesh.position.clone().sub(origin).normalize();
+      const ang = to.angleTo(dir);
+      if (ang < bestAng){ bestAng=ang; best=o; }
+    }
+    if (best) popOrb(best);
+  }
 }
 
-// returns true on success; throws a human-readable Error otherwise
+function tick(now){
+  if (!lastT) lastT = now;
+  const dt = Math.min(0.05, (now-lastT)/1000); lastT = now;
+  if (running){
+    timeLeft -= dt;
+    if (timeLeft <= 0){ timeLeft = 0; endRound(); }
+    H.time && H.time(Math.ceil(timeLeft));
+    spawnAcc += dt;
+    const target = 6;
+    if (orbs.length < target && spawnAcc > 0.4){ makeOrb(); spawnAcc = 0; }
+    const t = now*0.001;
+    for (const o of orbs){
+      o.mesh.position.addScaledVector(o.vel, dt);
+      o.mesh.rotation.y += dt; o.mesh.rotation.x += dt*0.5;
+      o.mesh.material.emissiveIntensity = 1.5 + Math.sin(t*4 + o.mesh.id)*0.5;
+      // keep them loosely in range
+      const d = o.mesh.position.length();
+      if (d > 4 || d < 0.6) o.vel.multiplyScalar(-1);
+    }
+  }
+}
+
+function startRound(){
+  score = 0; timeLeft = 60; spawnAcc = 0; running = true;
+  for (const o of orbs) scene.remove(o.mesh); orbs = [];
+  for (let i=0;i<5;i++) makeOrb();
+  H.score && H.score(0); H.time && H.time(60); H.gameover && H.gameover(null);
+}
+function endRound(){
+  running = false;
+  for (const o of orbs) scene.remove(o.mesh); orbs = [];
+  H.gameover && H.gameover(score);
+}
+
+// ---- public API -------------------------------------------------------------
 export async function startAR(hooks){
-  if (!navigator.xr) throw new Error(
-    'This browser has no WebXR. In Brave: Settings → Shields (lower for this site) '
-    + 'AND Settings → Privacy → enable WebXR; or just use Google Chrome.');
+  H = hooks || {};
+  if (!navigator.xr) throw new Error('No WebXR here. Use Chrome, or the no-AR button.');
   const ok = await navigator.xr.isSessionSupported('immersive-ar').catch(()=>false);
-  if (!ok) throw new Error(
-    'immersive-ar not available. Install "Google Play Services for AR" from the '
-    + 'Play Store, or use Chrome. Meanwhile try the magic-window preview.');
+  if (!ok) throw new Error('immersive-ar not available on this device. Try the no-AR button.');
 
   buildScene();
-  controller = renderer.xr.getController(0);
-  controller.addEventListener('select', onSelect);
+  const controller = renderer.xr.getController(0);
+  controller.addEventListener('select', fire);
   scene.add(controller);
 
   const session = await navigator.xr.requestSession('immersive-ar', {
-    requiredFeatures:['hit-test'],
-    optionalFeatures:['local-floor','dom-overlay'],
+    requiredFeatures:[], optionalFeatures:['local-floor','dom-overlay'],
     domOverlay:{ root: document.body }
   });
-  // three.js defaults to 'local-floor'; not all AR devices support it, which
-  // throws "does not support reference space type" inside setSession. Pin to
-  // the most widely supported type the device actually offers.
-  async function pick(session, types){
-    for (const t of types){
-      try { const s = await session.requestReferenceSpace(t); return [t, s]; }
-      catch(e){}
-    }
-    throw new Error('This AR device supports no usable reference space.');
-  }
-  const [localType, lspace] = await pick(session, ['local','local-floor','viewer']);
-  renderer.xr.setReferenceSpaceType(localType);
+  async function pick(types){ for (const t of types){ try{ return [t, await session.requestReferenceSpace(t)]; }catch(e){} } throw new Error('No reference space.'); }
+  const [type] = await pick(['local','local-floor','viewer']);
+  renderer.xr.setReferenceSpaceType(type);
   await renderer.xr.setSession(session);
-  hooks?.onStart?.();
+  H.onStart && H.onStart(true);
+  session.addEventListener('end', ()=>{ running=false; H.onEnd && H.onEnd(); });
 
-  const [, viewer] = await pick(session, ['viewer']);
-  localSpace = lspace;
-  hitTestSource = await session.requestHitTestSource({ space: viewer });
-  session.addEventListener('end', ()=> hooks?.onEnd?.());
-
-  renderer.setAnimationLoop((t, frame)=>{
-    if (frame && hitTestSource){
-      const hits = frame.getHitTestResults(hitTestSource);
-      if (hits.length){
-        const pose = hits[0].getPose(localSpace);
-        reticle.visible = true; reticle.matrix.fromArray(pose.transform.matrix);
-      } else reticle.visible = false;
-    }
-    animate();
-    renderer.render(scene, camera);
-  });
+  startRound();
+  renderer.setAnimationLoop((t)=>{ tick(t); renderer.render(scene, camera); });
   return true;
 }
 
 export function startMagicWindow(hooks){
+  H = hooks || {};
   magicWindow = true;
   buildScene();
-  hooks?.onStart?.();
-  reticle.visible = false;
-  camera.position.set(0,1.6,0);
-  const grid = new THREE.GridHelper(20,40,0x14f0ff,0x182033);
-  grid.material.opacity=.35; grid.material.transparent=true; scene.add(grid);
+  camera.position.set(0,1.3,0);
   scene.background = new THREE.Color(0x05060a);
+  const grid = new THREE.GridHelper(30,60,CYAN,0x182033);
+  grid.material.opacity=.3; grid.material.transparent=true; scene.add(grid);
+  H.onStart && H.onStart(false);
 
-  let yaw=0,pitch=0,down=false,px=0,py=0;
+  // drag-look; a tap WITHOUT dragging = fire
+  let yaw=0,pitch=0,down=false,moved=false,px=0,py=0;
   const el=renderer.domElement;
-  const move=(x,y)=>{ if(!down)return; yaw-=(x-px)*0.005; pitch-=(y-py)*0.005;
-    pitch=Math.max(-1.2,Math.min(1.2,pitch)); px=x;py=y; };
-  el.addEventListener('pointerdown',e=>{down=true;px=e.clientX;py=e.clientY;});
-  addEventListener('pointerup',  ()=>down=false);
-  el.addEventListener('pointermove',e=>move(e.clientX,e.clientY));
-  el.addEventListener('click', onSelect);
+  el.addEventListener('pointerdown',e=>{down=true;moved=false;px=e.clientX;py=e.clientY;});
+  addEventListener('pointerup', ()=>{ if(down && !moved) fire(); down=false; });
+  el.addEventListener('pointermove',e=>{
+    if(!down) return;
+    if(Math.abs(e.clientX-px)+Math.abs(e.clientY-py) > 6) moved=true;
+    yaw-=(e.clientX-px)*0.005; pitch-=(e.clientY-py)*0.005;
+    pitch=Math.max(-1.2,Math.min(1.2,pitch)); px=e.clientX;py=e.clientY;
+  });
 
-  renderer.setAnimationLoop(()=>{
+  startRound();
+  renderer.setAnimationLoop((t)=>{
     camera.rotation.set(pitch,yaw,0,'YXZ');
-    animate(); renderer.render(scene,camera);
+    tick(t); renderer.render(scene,camera);
   });
 }
+
+export function restart(){ startRound(); }

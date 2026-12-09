@@ -37,12 +37,29 @@
   <h1>NEON GRID</h1>
   <p class="sub">Point your phone at the floor and tap to drop glowing neon
      pylons into the real world.</p>
-  <button id="enter">ENTER AR</button>
-  <button id="look" class="ghost">Magic-window preview (no AR)</button>
+  <p class="sub" style="opacity:.7">Neon orbs float around you. Aim with your
+     phone, tap to shoot. Pop as many as you can in 60 seconds.</p>
+  <button id="enter">PLAY IN AR</button>
+  <button id="look" class="ghost">Play without AR</button>
   <p id="err"></p>
   <pre id="diag" style="font-size:11px;opacity:.6;color:#8fe;white-space:pre-wrap;max-width:36ch;"></pre>
 </div>
-<div id="hint">Move the phone to find a surface · tap to place · tap a pylon to remove</div>
+
+<!-- in-game HUD (shown during a round) -->
+<div id="hud" style="position:fixed;inset:0;z-index:6;display:none;pointer-events:none;">
+  <div id="score" style="position:absolute;top:16px;left:18px;font-size:20px;font-weight:800;color:#fff;text-shadow:0 0 10px #14f0ff;">0</div>
+  <div id="timer" style="position:absolute;top:16px;right:18px;font-size:20px;font-weight:800;color:#14f0ff;text-shadow:0 0 10px #14f0ff;">60</div>
+  <div id="cross" style="position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border:2px solid #14f0ff;border-radius:50%;box-shadow:0 0 12px #14f0ff,inset 0 0 8px #14f0ff;"></div>
+  <div id="cross2" style="position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;background:#ff2bd6;border-radius:50%;box-shadow:0 0 8px #ff2bd6;"></div>
+  <div id="tiphud" style="position:absolute;left:0;right:0;bottom:22px;text-align:center;font-size:13px;color:#cfefff;opacity:.8;text-shadow:0 0 8px #000;">tap anywhere to fire</div>
+</div>
+
+<!-- game over card -->
+<div id="over" style="position:fixed;inset:0;z-index:7;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:rgba(5,6,10,.82);text-align:center;">
+  <div class="pill">ROUND OVER</div>
+  <h1 style="margin:0">SCORE <span id="finalscore">0</span></h1>
+  <button id="again">PLAY AGAIN</button>
+</div>
 
 <script type="importmap">
 { "imports": {
@@ -58,7 +75,7 @@
   var enter = document.getElementById('enter');
   var look  = document.getElementById('look');
   var ui    = document.getElementById('ui');
-  var hint  = document.getElementById('hint');
+  
   var errEl = document.getElementById('err');
   var app   = null;
 
@@ -66,10 +83,31 @@
   function busy(b){ enter.disabled = look.disabled = b;
     enter.textContent = b ? 'LOADING…' : 'ENTER AR'; }
 
+  var hud   = document.getElementById('hud');
+  var over  = document.getElementById('over');
+  var scoreEl = document.getElementById('score');
+  var timerEl = document.getElementById('timer');
+  var finalEl = document.getElementById('finalscore');
+  var tiphud  = document.getElementById('tiphud');
+
   var hooks = {
-    onStart: function(){ ui.style.display='none'; hint.style.display='block'; },
-    onEnd:   function(){ ui.style.display='flex'; hint.style.display='none'; busy(false); }
+    onStart: function(isAR){
+      ui.style.display='none'; hud.style.display='block';
+      tiphud.textContent = isAR ? 'move your phone to aim · tap to fire'
+                                : 'drag to look · tap to fire';
+    },
+    onEnd:   function(){ ui.style.display='flex'; hud.style.display='none';
+                         over.style.display='none'; busy(false); },
+    score:   function(s){ scoreEl.textContent = s; },
+    time:    function(t){ timerEl.textContent = t; },
+    gameover:function(final){
+      if (final === null){ over.style.display='none'; return; }
+      finalEl.textContent = final; over.style.display='flex';
+    }
   };
+  document.getElementById('again').addEventListener('click', function(){
+    over.style.display='none'; app && app.restart && app.restart();
+  });
 
   // on-screen diagnostics so we can see exactly what this device supports
   (async function(){
@@ -100,7 +138,7 @@
     if (app) return app;
     say('Loading 3D engine…');
     try {
-      app = await import('./app.js?v=5');   // ?v busts any stale cache
+      app = await import('./app.js?v=6');   // ?v busts any stale cache
       say('');
       return app;
     } catch (e){
