@@ -40,6 +40,7 @@
   <button id="enter">ENTER AR</button>
   <button id="look" class="ghost">Magic-window preview (no AR)</button>
   <p id="err"></p>
+  <pre id="diag" style="font-size:11px;opacity:.6;color:#8fe;white-space:pre-wrap;max-width:36ch;"></pre>
 </div>
 <div id="hint">Move the phone to find a surface · tap to place · tap a pylon to remove</div>
 
@@ -70,6 +71,24 @@
     onEnd:   function(){ ui.style.display='flex'; hint.style.display='none'; busy(false); }
   };
 
+  // on-screen diagnostics so we can see exactly what this device supports
+  (async function(){
+    var d = document.getElementById('diag');
+    var lines = [];
+    lines.push('secure: ' + window.isSecureContext);
+    lines.push('xr: ' + ('xr' in navigator));
+    try {
+      if (navigator.xr){
+        var ar = await navigator.xr.isSessionSupported('immersive-ar');
+        var vr = await navigator.xr.isSessionSupported('immersive-vr');
+        lines.push('immersive-ar: ' + ar);
+        lines.push('immersive-vr: ' + vr);
+      }
+    } catch(e){ lines.push('xr-check err: ' + e.message); }
+    lines.push('ua: ' + navigator.userAgent.slice(0,60));
+    d.textContent = lines.join('\n');
+  })();
+
   // quick up-front read of what this browser can do
   if (!('xr' in navigator)){
     say('Heads up: this browser reports no WebXR. Brave disables it by default — '
@@ -81,7 +100,7 @@
     if (app) return app;
     say('Loading 3D engine…');
     try {
-      app = await import('./app.js');   // this imports three.js from the CDN
+      app = await import('./app.js?v=5');   // ?v busts any stale cache
       say('');
       return app;
     } catch (e){
