@@ -52,6 +52,7 @@
   <div id="cross" style="position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border:2px solid #14f0ff;border-radius:50%;box-shadow:0 0 12px #14f0ff,inset 0 0 8px #14f0ff;"></div>
   <div id="cross2" style="position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;background:#ff2bd6;border-radius:50%;box-shadow:0 0 8px #ff2bd6;"></div>
   <div id="tiphud" style="position:absolute;left:0;right:0;bottom:22px;text-align:center;font-size:13px;color:#cfefff;opacity:.8;text-shadow:0 0 8px #000;">tap anywhere to fire</div>
+  <div id="dbg" style="position:absolute;left:18px;bottom:6px;font-size:10px;color:#8fe;opacity:.7;"></div>
 </div>
 
 <!-- game over card -->
@@ -103,7 +104,8 @@
     gameover:function(final){
       if (final === null){ over.style.display='none'; return; }
       finalEl.textContent = final; over.style.display='flex';
-    }
+    },
+    debug:   function(s){ var d=document.getElementById('dbg'); if(d) d.textContent=s; }
   };
   document.getElementById('again').addEventListener('click', function(){
     over.style.display='none'; app && app.restart && app.restart();
@@ -138,7 +140,7 @@
     if (app) return app;
     say('Loading 3D engine…');
     try {
-      app = await import('./app.js?v=6');   // ?v busts any stale cache
+      app = await import('./app.js?v=7');   // ?v busts any stale cache
       say('');
       return app;
     } catch (e){

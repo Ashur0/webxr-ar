@@ -31,22 +31,31 @@ function buildScene(){
   });
 }
 
+function activeCam(){ return renderer.xr.isPresenting ? renderer.xr.getCamera() : camera; }
+
 function makeOrb(){
   const hue = Math.random() < .5 ? CYAN : MAG;
   const m = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.14, 1),
+    new THREE.IcosahedronGeometry(0.16, 1),
     new THREE.MeshStandardMaterial({ color:hue, emissive:hue,
       emissiveIntensity:1.8, metalness:.2, roughness:.3 }));
   const glow = new THREE.PointLight(hue, 1.2, 2.0); m.add(glow);
-  // place at a random point 1.2–3m away, within a forward-ish hemisphere
-  const a = (Math.random()*2-1) * Math.PI;          // yaw around the player
-  const el = (Math.random()*0.8 - 0.25);            // elevation
-  const r  = 1.2 + Math.random()*1.8;
-  m.position.set(Math.sin(a)*Math.cos(el)*r, 1.3 + el*r, -Math.cos(a)*Math.cos(el)*r);
+
+  // spawn in a cone IN FRONT OF the camera's current aim, so it is always visible
+  const cam = activeCam();
+  const camPos = new THREE.Vector3(); cam.getWorldPosition(camPos);
+  const camQ   = cam.getWorldQuaternion(new THREE.Quaternion());
+  const yaw   = (Math.random()*2-1) * 0.8;   // ±46° left/right of where you look
+  const pitch = (Math.random()*2-1) * 0.4;   // ±23° up/down
+  const r     = 1.3 + Math.random()*1.6;
+  const dir = new THREE.Vector3(
+      Math.sin(yaw)*Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw)*Math.cos(pitch))
+    .applyQuaternion(camQ);
+  m.position.copy(camPos).addScaledVector(dir, r);
   m.userData.hue = hue;
   scene.add(m);
-  const vel = new THREE.Vector3((Math.random()-.5), (Math.random()-.5)*.4, (Math.random()-.5)).multiplyScalar(0.15);
-  orbs.push({ mesh:m, vel, born: performance.now() });
+  const vel = new THREE.Vector3((Math.random()-.5), (Math.random()-.5)*.4, (Math.random()-.5)).multiplyScalar(0.12);
+  orbs.push({ mesh:m, vel, born: performance.now(), home: camPos.clone() });
 }
 
 function popOrb(o){
@@ -108,15 +117,17 @@ function tick(now){
     const target = 6;
     if (orbs.length < target && spawnAcc > 0.4){ makeOrb(); spawnAcc = 0; }
     const t = now*0.001;
+    const camPos = new THREE.Vector3(); activeCam().getWorldPosition(camPos);
     for (const o of orbs){
       o.mesh.position.addScaledVector(o.vel, dt);
       o.mesh.rotation.y += dt; o.mesh.rotation.x += dt*0.5;
       o.mesh.material.emissiveIntensity = 1.5 + Math.sin(t*4 + o.mesh.id)*0.5;
-      // keep them loosely in range
-      const d = o.mesh.position.length();
-      if (d > 4 || d < 0.6) o.vel.multiplyScalar(-1);
+      // bounce so they stay a reachable distance from YOU, not world origin
+      const d = o.mesh.position.distanceTo(camPos);
+      if (d > 4.5 || d < 0.8) o.vel.multiplyScalar(-1);
     }
   }
+  if (H.debug) H.debug('orbs:'+orbs.length+' run:'+running+' t:'+Math.ceil(timeLeft));
 }
 
 function startRound(){
