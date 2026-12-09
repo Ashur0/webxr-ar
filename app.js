@@ -91,15 +91,27 @@ export async function startAR(hooks){
   scene.add(controller);
 
   const session = await navigator.xr.requestSession('immersive-ar', {
-    requiredFeatures:['hit-test','local'],
-    optionalFeatures:['dom-overlay'],
+    requiredFeatures:['hit-test'],
+    optionalFeatures:['local-floor','dom-overlay'],
     domOverlay:{ root: document.body }
   });
+  // three.js defaults to 'local-floor'; not all AR devices support it, which
+  // throws "does not support reference space type" inside setSession. Pin to
+  // the most widely supported type the device actually offers.
+  async function pick(session, types){
+    for (const t of types){
+      try { const s = await session.requestReferenceSpace(t); return [t, s]; }
+      catch(e){}
+    }
+    throw new Error('This AR device supports no usable reference space.');
+  }
+  const [localType, lspace] = await pick(session, ['local','local-floor','viewer']);
+  renderer.xr.setReferenceSpaceType(localType);
   await renderer.xr.setSession(session);
   hooks?.onStart?.();
 
-  const viewer = await session.requestReferenceSpace('viewer');
-  localSpace   = await session.requestReferenceSpace('local');
+  const [, viewer] = await pick(session, ['viewer']);
+  localSpace = lspace;
   hitTestSource = await session.requestHitTestSource({ space: viewer });
   session.addEventListener('end', ()=> hooks?.onEnd?.());
 
