@@ -19,12 +19,14 @@
     padding:16px 26px; border-radius:14px; color:#05060a; font-weight:700;
     border:0; background:linear-gradient(135deg,var(--cyan),var(--mag));
     box-shadow:0 0 30px rgba(20,240,255,.5); }
+  button:disabled{ opacity:.6; }
   button.ghost{ background:transparent; color:var(--cyan);
     border:1px solid var(--cyan); box-shadow:none; }
   #hint{ position:fixed; left:0; right:0; bottom:22px; text-align:center;
     font-size:13px; opacity:.85; z-index:6; display:none; pointer-events:none;
     text-shadow:0 0 8px #000; }
-  #err{ color:#ff6b8a; font-size:13px; max-width:34ch; min-height:1.2em; }
+  #err{ color:#ff6b8a; font-size:13px; max-width:36ch; min-height:1.2em;
+    line-height:1.45; }
   canvas{ position:fixed; inset:0; width:100%; height:100%; display:block; z-index:1; }
   .pill{ font-size:11px; letter-spacing:.2em; opacity:.6; }
 </style>
@@ -41,167 +43,66 @@
 </div>
 <div id="hint">Move the phone to find a surface · tap to place · tap a pylon to remove</div>
 
-<!-- three.js r160 via CDN (module) -->
 <script type="importmap">
 { "imports": {
   "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
   "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
 }}
 </script>
-<script type="module">
-import * as THREE from 'three';
 
-const ui   = document.getElementById('ui');
-const hint = document.getElementById('hint');
-const errEl= document.getElementById('err');
+<!-- Plain inline script: wires the buttons IMMEDIATELY so they are never dead,
+     then lazy-loads the three.js app on tap and reports any load/AR failure. -->
+<script>
+(function(){
+  var enter = document.getElementById('enter');
+  var look  = document.getElementById('look');
+  var ui    = document.getElementById('ui');
+  var hint  = document.getElementById('hint');
+  var errEl = document.getElementById('err');
+  var app   = null;
 
-let renderer, scene, camera;
-let reticle, controller, hitTestSource = null, localSpace = null;
-let placed = [];
-let magicWindow = false;
+  function say(msg){ errEl.textContent = msg; }
+  function busy(b){ enter.disabled = look.disabled = b;
+    enter.textContent = b ? 'LOADING…' : 'ENTER AR'; }
 
-function buildScene(){
-  scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.01, 50);
+  var hooks = {
+    onStart: function(){ ui.style.display='none'; hint.style.display='block'; },
+    onEnd:   function(){ ui.style.display='flex'; hint.style.display='none'; busy(false); }
+  };
 
-  scene.add(new THREE.HemisphereLight(0x88ccff, 0x120024, 1.1));
-  const key = new THREE.DirectionalLight(0xffffff, 0.8); key.position.set(1,3,2);
-  scene.add(key);
-
-  // ground-plane reticle (ring)
-  const ring = new THREE.RingGeometry(0.07, 0.09, 40).rotateX(-Math.PI/2);
-  reticle = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color:0x14f0ff }));
-  reticle.matrixAutoUpdate = false; reticle.visible = false;
-  scene.add(reticle);
-
-  renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
-  renderer.setPixelRatio(devicePixelRatio);
-  renderer.setSize(innerWidth, innerHeight);
-  renderer.xr.enabled = true;
-  document.body.appendChild(renderer.domElement);
-
-  addEventListener('resize', ()=>{
-    camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
-    renderer.setSize(innerWidth, innerHeight);
-  });
-}
-
-// a glowing neon pylon
-function makePylon(){
-  const g = new THREE.Group();
-  const h = 0.4 + Math.random()*0.5;
-  const hue = Math.random() < .5 ? 0x14f0ff : 0xff2bd6;
-  const core = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.02,0.04,h,6),
-    new THREE.MeshStandardMaterial({ color:hue, emissive:hue,
-      emissiveIntensity:1.6, metalness:.3, roughness:.2 }));
-  core.position.y = h/2;
-  const cap = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.06,0),
-    new THREE.MeshStandardMaterial({ color:0xffffff, emissive:hue,
-      emissiveIntensity:2.2 }));
-  cap.position.y = h + 0.05;
-  const halo = new THREE.PointLight(hue, 1.4, 1.2); halo.position.y = h;
-  g.add(core, cap, halo);
-  g.userData.spin = (Math.random()*2-1)*1.5;
-  return g;
-}
-
-function onSelect(){
-  if (magicWindow){ // drop in front of camera
-    const p = makePylon();
-    const dir = new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);
-    p.position.copy(camera.position).add(dir.multiplyScalar(1.2));
-    p.position.y = Math.min(p.position.y, 0); scene.add(p); placed.push(p);
-    return;
+  // quick up-front read of what this browser can do
+  if (!('xr' in navigator)){
+    say('Heads up: this browser reports no WebXR. Brave disables it by default — '
+      + 'lower Shields for this site and enable WebXR in Settings, or use Chrome. '
+      + 'The magic-window button works regardless.');
   }
-  if (!reticle.visible) return;
-  // tap-to-remove if near an existing pylon, else place
-  const tapPos = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
-  const near = placed.find(p => p.position.distanceTo(tapPos) < 0.15);
-  if (near){ scene.remove(near); placed = placed.filter(p=>p!==near); return; }
-  const p = makePylon();
-  p.position.copy(tapPos);
-  p.quaternion.setFromRotationMatrix(reticle.matrix);
-  scene.add(p); placed.push(p);
-}
 
-async function startAR(){
-  errEl.textContent = '';
-  if (!navigator.xr){ errEl.textContent =
-    'No WebXR on this browser. Use Chrome on Android, or try the magic-window preview.'; return; }
-  const ok = await navigator.xr.isSessionSupported('immersive-ar').catch(()=>false);
-  if (!ok){ errEl.textContent =
-    'immersive-ar not supported here. On Android install "Google Play Services for AR". Try the magic-window preview meanwhile.'; return; }
-
-  buildScene();
-  controller = renderer.xr.getController(0);
-  controller.addEventListener('select', onSelect);
-  scene.add(controller);
-
-  const session = await navigator.xr.requestSession('immersive-ar', {
-    requiredFeatures:['hit-test','local'],
-    optionalFeatures:['dom-overlay'],
-    domOverlay:{ root: document.body }
-  });
-  await renderer.xr.setSession(session);
-  ui.style.display = 'none'; hint.style.display = 'block';
-
-  const viewer = await session.requestReferenceSpace('viewer');
-  localSpace   = await session.requestReferenceSpace('local');
-  hitTestSource = await session.requestHitTestSource({ space: viewer });
-
-  session.addEventListener('end', ()=>{ ui.style.display='flex'; hint.style.display='none'; });
-
-  renderer.setAnimationLoop((t, frame)=>{
-    if (frame && hitTestSource){
-      const hits = frame.getHitTestResults(hitTestSource);
-      if (hits.length){
-        const pose = hits[0].getPose(localSpace);
-        reticle.visible = true; reticle.matrix.fromArray(pose.transform.matrix);
-      } else reticle.visible = false;
+  async function load(){
+    if (app) return app;
+    say('Loading 3D engine…');
+    try {
+      app = await import('./app.js');   // this imports three.js from the CDN
+      say('');
+      return app;
+    } catch (e){
+      throw new Error('Could not load the 3D engine — your browser likely blocked '
+        + 'the CDN (Brave Shields do this). Turn Shields off for this site, or '
+        + 'open the page in Chrome. [' + (e && e.message ? e.message : e) + ']');
     }
-    animate();
-    renderer.render(scene, camera);
+  }
+
+  enter.addEventListener('click', async function(){
+    busy(true); say('');
+    try { var a = await load(); await a.startAR(hooks); }
+    catch(e){ say(e.message || String(e)); busy(false); }
   });
-}
 
-// ---- Magic window fallback (desktop + any phone): device-orientation look
-function startMagicWindow(){
-  magicWindow = true;
-  buildScene();
-  ui.style.display='none'; hint.style.display='block';
-  hint.textContent = 'Drag to look · tap to drop a pylon';
-  reticle.visible = false;
-  camera.position.set(0,1.6,0);
-  // floor grid so there is something to sit on
-  const grid = new THREE.GridHelper(20,40,0x14f0ff,0x182033);
-  grid.material.opacity=.35; grid.material.transparent=true; scene.add(grid);
-  scene.background = new THREE.Color(0x05060a);
-
-  // drag-look
-  let yaw=0,pitch=0,down=false,px=0,py=0;
-  const el=renderer.domElement;
-  const move=(x,y)=>{ if(!down)return; yaw-=(x-px)*0.005; pitch-=(y-py)*0.005;
-    pitch=Math.max(-1.2,Math.min(1.2,pitch)); px=x;py=y; };
-  el.addEventListener('pointerdown',e=>{down=true;px=e.clientX;py=e.clientY;});
-  addEventListener('pointerup',  ()=>down=false);
-  el.addEventListener('pointermove',e=>move(e.clientX,e.clientY));
-  el.addEventListener('click', onSelect);
-
-  renderer.setAnimationLoop(()=>{
-    camera.rotation.set(pitch,yaw,0,'YXZ');
-    animate(); renderer.render(scene,camera);
+  look.addEventListener('click', async function(){
+    busy(true); say('');
+    try { var a = await load(); a.startMagicWindow(hooks); }
+    catch(e){ say(e.message || String(e)); busy(false); }
   });
-}
-
-function animate(){
-  const dt = 0.016;
-  for (const p of placed){ p.rotation.y += p.userData.spin*dt; }
-}
-
-document.getElementById('enter').onclick = startAR;
-document.getElementById('look').onclick  = startMagicWindow;
+})();
 </script>
 </body>
 </html>
